@@ -1,0 +1,77 @@
+#------------------------------------------------------------------------------
+# gamma'-MoC (TiAs type), starting model for Rietveld refinement
+#
+# Derived from Materials Project mp-567925 (conventional standard cell,
+# originally written in P1 with all 8 atoms). Symmetry re-detected with
+# spglib (P6_3/mmc, No. 194, standard setting, no origin shift; identical
+# result for symprec 1e-5 to 0.1). Expanding this asymmetric unit with the
+# 24 operators below reproduces all 8 original fractional positions.
+#
+# Changes relative to the MP file -- review before use:
+#  * Cell: literature gamma'-MoC values (a = 2.932, c = 10.97 A) used as
+#    STARTING values. MP GGA-relaxed cell was a = 2.99297, c = 10.93028 A.
+#  * Uiso: placeholder starting guesses (MP gives none; DFT is static).
+#  * Mo z = 0.121196 is the MP (DFT) value, the only free coordinate.
+#------------------------------------------------------------------------------
+data_MoC_gammaprime
+
+_chemical_name_common             "gamma'-MoC"
+_chemical_formula_sum             'C Mo'
+_chemical_formula_structural      MoC
+_cell_formula_units_Z             4
+
+_cell_length_a                    2.932
+_cell_length_b                    2.932
+_cell_length_c                    10.97
+_cell_angle_alpha                 90
+_cell_angle_beta                  90
+_cell_angle_gamma                 120
+
+_symmetry_space_group_name_H-M    'P 63/m m c'
+_space_group_name_H-M_alt         'P 63/m m c'
+_space_group_name_Hall            '-P 6c 2c'
+_symmetry_Int_Tables_number       194
+_space_group_IT_number            194
+
+loop_
+ _symmetry_equiv_pos_site_id
+ _symmetry_equiv_pos_as_xyz
+  1  'x, y, z'
+  2  'x-y, x, z+1/2'
+  3  '-y, x-y, z'
+  4  '-x, -y, z+1/2'
+  5  '-x+y, -x, z'
+  6  'y, -x+y, z+1/2'
+  7  '-y, -x, -z+1/2'
+  8  '-x, -x+y, -z'
+  9  '-x+y, y, -z+1/2'
+ 10  'y, x, -z'
+ 11  'x, x-y, -z+1/2'
+ 12  'x-y, -y, -z'
+ 13  '-x, -y, -z'
+ 14  '-x+y, -x, -z+1/2'
+ 15  'y, -x+y, -z'
+ 16  'x, y, -z+1/2'
+ 17  'x-y, x, -z'
+ 18  '-y, x-y, -z+1/2'
+ 19  'y, x, z+1/2'
+ 20  'x, x-y, z'
+ 21  'x-y, -y, z+1/2'
+ 22  '-y, -x, z'
+ 23  '-x, -x+y, z+1/2'
+ 24  '-x+y, y, z'
+
+loop_
+ _atom_site_label
+ _atom_site_type_symbol
+ _atom_site_symmetry_multiplicity
+ _atom_site_Wyckoff_symbol
+ _atom_site_fract_x
+ _atom_site_fract_y
+ _atom_site_fract_z
+ _atom_site_occupancy
+ _atom_site_adp_type
+ _atom_site_U_iso_or_equiv
+  Mo1  Mo  4  f  0.333333  0.666667  0.121196  1.0  Uiso  0.005
+  C1   C   2  a  0.000000  0.000000  0.000000  1.0  Uiso  0.010
+  C2   C   2  d  0.333333  0.666667  0.750000  1.0  Uiso  0.010
