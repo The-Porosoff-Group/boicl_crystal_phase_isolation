@@ -3,13 +3,9 @@ from scipy.stats import norm
 from .llm_model import DiscreteDist, GaussDist
 
 
-# The discrete form, sum(max(value - best, 0) * p), counts only values that were
-# actually drawn. With k=5 samples it returns EXACTLY 0 whenever none of the five
-# happens to exceed the incumbent - no tail - so a candidate at 56 +/- 28 scores
-# zero while a confidently-wrong one scores a Gaussian tail. The two branches are
-# then not comparable. EI_DISCRETE_TAIL scores both with the same closed form,
-# applied to the discrete distribution's own mean and sd. Set it False for the
-# original plug-in estimator.
+# Score discrete predictions with the Gaussian closed form on their own mean/sd.
+# The plug-in sum over k=5 samples is exactly 0 unless a sample beats the
+# incumbent, so it has no tail. False restores the plug-in estimator.
 EI_DISCRETE_TAIL = True
 
 
@@ -29,15 +25,6 @@ def log_expected_improvement(dist, best):
         return log_expected_improvement_d(dist.probs, dist.values, best)
     elif isinstance(dist, GaussDist):
         return log_expected_improvement_g(dist.mean(), dist.std(), best)
-
-
-# I think it's just taking the log of the final EI computation. Will test this later
-# def log_expected_improvement(dist, best):
-#     """Log Expected improvement for the given discrete distribution"""
-#     if isinstance(dist, DiscreteDist):
-#         return np.log(expected_improvement_d(dist.probs, dist.values, best))
-#     elif isinstance(dist, GaussDist):
-#         return np.log(expected_improvement_g(dist.mean(), dist.std(), best))
 
 
 def probability_of_improvement(dist, best):

@@ -1,19 +1,25 @@
 # macOS
 .DS_Store
 
+# Office lock files
+~$*
+
+# Python
+__pycache__/
+*.pyc
+
 # secrets
 .env
 .env.*
 
-# generated embedding / pool caches
+# local Claude Code settings
+.claude/
+
+# generated embedding / pool caches (rebuilt on first run)
 .emb_cache/
 *.npy
 *.faiss
 *.pkl
-gpr_embeddings_cache.csv
 
-# downloaded at runtime by the plotting cell
+# downloaded at runtime by the plotting cells
 IBMPlexMono-Regular.ttf
-
-# GPR embedding cache (regenerable, >100MB)
-gpr_embeddings_cache.csv
