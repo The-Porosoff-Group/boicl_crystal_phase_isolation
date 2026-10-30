@@ -27,6 +27,7 @@ from langchain.prompts.example_selector import (
     SemanticSimilarityExampleSelector,
 )
 
+import re
 import warnings
 
 
@@ -50,10 +51,41 @@ class QuantileTransformer:
 class LabelSimilarityExampleSelector(SemanticSimilarityExampleSelector):
     examples: List[Dict] = Field(default_factory=list)
 
+    # The inverse step exists to beat the incumbent, so the incumbent belongs in
+    # its context: with pin_incumbent the best-performing run is always the first
+    # example block, and the remaining slots go to the runs whose labels sit
+    # closest to the requested value.
+    pin_incumbent: bool = True
+
+    @staticmethod
+    def _label_value(y) -> float:
+        """Scalar objective from a label that may not be a bare number.
+
+        With a multi-component tell the inverse label is a sentence such as
+        "MoC weight fraction: 0.0%, sigma: 2.000%. Mo2C weight fraction: ...",
+        where the objective is the first number. A plain-string tell gives the
+        number directly.
+        """
+        try:
+            return float(y)
+        except (TypeError, ValueError):
+            m = re.search(r"[-+]?\d*\.?\d+", str(y))
+            if m is None:
+                raise ValueError(f"no numeric label found in {y!r}")
+            return float(m.group(0))
+
     def select_examples(self, input_variables: Dict[str, str]) -> List[dict]:
-        y = input_variables["y"]
-        self.examples.sort(key=lambda ex: abs(float(y) - float(ex["y"])))
-        return self.examples[: self.k]
+        """Examples ranked by |y - requested|, incumbent first."""
+        if not self.examples:
+            return []
+        y = self._label_value(input_variables["y"])
+        ys = [self._label_value(ex["y"]) for ex in self.examples]
+        # NB: no in-place sort - that would reorder the stored example list
+        order = sorted(range(len(ys)), key=lambda i: abs(y - ys[i]))
+        if self.pin_incumbent:
+            best = max(range(len(ys)), key=lambda i: ys[i])
+            order = [best] + [i for i in order if i != best]
+        return [self.examples[i] for i in order[: self.k]]
 
     def add_example(self, example: Dict[str, str]) -> str:
         self.examples.append(example)
@@ -87,6 +119,68 @@ class LabelSimilarityExampleSelector(SemanticSimilarityExampleSelector):
     def __str__(self) -> str:
         return (
             f"LabelSimilarityExampleSelector(examples={len(self.examples)}, k={self.k})"
+        )
+
+    def __repr__(self) -> str:
+        return self.__str__()
+
+
+class IncumbentPinnedExampleSelector(SemanticSimilarityExampleSelector):
+    """Semantic-similarity selection with the best-labelled example pinned.
+
+    The inverse step is asked to beat the incumbent, so the incumbent is always
+    the first example block; the remaining k-1 slots are filled by the ordinary
+    embedding ranking. `examples` mirrors the vector store so the incumbent can
+    be identified without querying it.
+    """
+
+    examples: List[Dict] = Field(default_factory=list)
+
+    def add_example(self, example: Dict[str, str]) -> str:
+        # keep BOTH the mirror list and the vector store in sync; the parent
+        # class is what the similarity ranking actually reads from
+        self.examples.append(example)
+        return super().add_example(example)
+
+    def select_examples(self, input_variables: Dict[str, str]) -> List[dict]:
+        picked = super().select_examples(input_variables)
+        if not self.examples:
+            return picked
+        best = max(self.examples, key=lambda ex: LabelSimilarityExampleSelector._label_value(ex["y"]))
+        # drop the incumbent if the ranking already returned it, then re-add in
+        # front, so it occupies slot 1 exactly once
+        rest = [ex for ex in picked if ex.get("x") != best.get("x")]
+        return [best] + rest[: max(self.k - 1, 0)]
+
+    @classmethod
+    def from_examples(
+        cls,
+        examples: List[Dict],
+        embeddings: Embeddings,
+        vectorstore_cls: type[VectorStore],
+        k: int = 4,
+        input_keys: Union[List[str], None] = None,
+        *,
+        example_keys: Union[List[str], None] = None,
+        vectorstore_kwargs: Union[Dict, None] = None,
+        **vectorstore_cls_kwargs: Any,
+    ):
+        new_class = super().from_examples(
+            examples,
+            embeddings,
+            vectorstore_cls,
+            k,
+            input_keys,
+            example_keys=example_keys,
+            vectorstore_kwargs=vectorstore_kwargs,
+            **vectorstore_cls_kwargs,
+        )
+        new_class.examples = list(examples)
+        return new_class
+
+    def __str__(self) -> str:
+        return (
+            f"IncumbentPinnedExampleSelector(examples={len(self.examples)}, k={self.k})"
         )
 
     def __repr__(self) -> str:
@@ -170,6 +264,42 @@ class AskTellFewShot:
     def set_calibration_factor(self, calibration_factor):
         self._calibration_factor = calibration_factor
 
+    # ── inverse-design target ──────────────────────────────────────────────
+    # Defaults suit a bounded percentage objective (0-100 wt%). INV_TARGET_
+    # CEILING = None reverts to the original unbounded extrapolation.
+    INV_TARGET_FRACTION = 0.5    # share of the remaining headroom to request
+    INV_TARGET_MIN_STEP = 2.0    # smallest absolute step above the incumbent
+    INV_TARGET_CEILING = 100.0   # objective ceiling, or None for unbounded
+
+    # Example selector for the INVERSE prompt: "label" (|y - requested|, with the
+    # incumbent pinned), "cosine", or "mmr". Text similarity is a poor fit here:
+    # the inverse query is the requested y with no procedure in it, so a ~50-char
+    # query gets matched against ~550-char procedure-laden examples.
+    # "pinned" = embedding ranking with the incumbent guaranteed in slot 1
+    # "label"   = ranked by |y - requested| instead of by embedding
+    # "cosine" / "mmr" = upstream behaviour, incumbent not guaranteed
+    INV_SELECTOR = "label"
+    # Candidates the pool's MMR re-ranks over. None = the whole pool.
+    # 100 = cosine narrows to the 100 nearest first, making MMR's diversity local.
+    INV_FETCH_K = None
+
+    # sd assigned when every sampled completion agrees (see predict()). 2.0 wt%
+    # is the ~2x Rietveld detection limit used as the esd for a non-detection
+    # elsewhere in this project, i.e. the noise that remains even when the model
+    # is certain. None restores the legacy np.std(self._ys) fallback.
+    CONFIDENT_SD = 2.0
+
+    def _inv_target(self, best: float) -> float:
+        """Value to condition the inverse model on, given the incumbent."""
+        ceiling = self.INV_TARGET_CEILING
+        if ceiling is None:
+            return best + (np.abs(best) * np.random.normal(1.2, 0.05))
+        return min(
+            max(best + self.INV_TARGET_FRACTION * (ceiling - best),
+                best + self.INV_TARGET_MIN_STEP),
+            ceiling,
+        )
+
     def inv_predict(self, y: float, system_message: Optional[str] = "") -> str:
         """A rough inverse model"""
         if not self._ready:
@@ -211,6 +341,16 @@ class AskTellFewShot:
         self.tokens_used += tokens
 
         for i, result in enumerate(results):
+            # A GaussDist here means every sampled completion parsed to the SAME
+            # number, i.e. the model was maximally confident. The legacy fallback
+            # filled its missing sd with np.std(self._ys) - the spread of the
+            # training labels - which is (a) not an uncertainty about this
+            # candidate, (b) identical for every candidate, so EI's sd*phi(z)
+            # term ranks nothing and the acquisition collapses to pure
+            # exploitation, and (c) the LARGEST sd in the problem, handed to the
+            # prediction the model was surest about. CONFIDENT_SD replaces it
+            # with an irreducible-noise scale. Set CONFIDENT_SD = None to restore
+            # the legacy behaviour.
             if len(self._ys) > 1:
                 ystd = np.std(self._ys)
             elif len(self._ys) == 1:
@@ -218,7 +358,9 @@ class AskTellFewShot:
             else:
                 ystd = 10
             if isinstance(result, GaussDist):
-                results[i].set_std(ystd)
+                results[i].set_std(
+                    ystd if self.CONFIDENT_SD is None else self.CONFIDENT_SD
+                )
 
         if self._calibration_factor:
             for i, result in enumerate(results):
@@ -304,13 +446,33 @@ class AskTellFewShot:
         if inv_filter + aug_random_filter < len(possible_x):
             possible_x_l = []
             if inv_filter:
+                # ── old, unbounded target ───────────────────────────────
+                # Asked for best + |best| * N(1.2, 0.05), i.e. roughly 2.2x the
+                # incumbent. On a bounded objective that is unreachable: at
+                # best = 90.8 wt% it requests ~200 wt%, so the inverse model is
+                # conditioned on a value outside the range it is predicting.
+                # approx_x = self.inv_predict(
+                #     best + (np.abs(best) * np.random.normal(1.2, 0.05)),
+                #     system_message=inv_system_message,
+                # )
+                # ── bounded target ──────────────────────────────────────────
+                # Ask for a fraction of the remaining headroom to the objective
+                # ceiling, floored at a minimum absolute step above the
+                # incumbent so the request stays measurably different, and
+                # capped at the ceiling. Tune per problem via the class
+                # attributes; set INV_TARGET_CEILING to None to restore the
+                # unbounded behaviour above.
                 approx_x = self.inv_predict(
-                    best + (np.abs(best) * np.random.normal(1.2, 0.05)),
+                    self._inv_target(best),
                     system_message=inv_system_message,
                 )
                 possible_x_l.extend(
                     possible_x.approx_sample(
-                        approx_x, inv_filter, lambda_mult=lambda_mult
+                        approx_x,
+                        inv_filter,
+                        fetch_k=(len(possible_x) if self.INV_FETCH_K is None
+                                 else self.INV_FETCH_K),
+                        lambda_mult=lambda_mult,
                     )
                 )
 
@@ -407,7 +569,7 @@ class AskTellFewShotTopk(AskTellFewShot):
         )
 
     def _setup_inverse_prompt(self, example: Dict):
-        # Inverse prompt: y shows full phase context, x is procedure only
+        # Inverse prompt: x is the procedure, y is its label.
         prompt_template = PromptTemplate(
             input_variables=["x", "y", "y_name", "x_name"],
             template="If {y_name} is {y}, then {x_name} is @@@\n{x}###",
@@ -422,11 +584,12 @@ class AskTellFewShotTopk(AskTellFewShot):
         if self._selector_k is not None:
             if len(examples) == 0:
                 raise ValueError("Cannot do zero-shot with selector")
-            sim_selector = (
-                SemanticSimilarityExampleSelector
-                if self.cos_sim
-                else MaxMarginalRelevanceExampleSelector
-            )
+            sim_selector = {
+                "pinned": IncumbentPinnedExampleSelector,
+                "label": LabelSimilarityExampleSelector,
+                "cosine": SemanticSimilarityExampleSelector,
+                "mmr": MaxMarginalRelevanceExampleSelector,
+            }[self.INV_SELECTOR]
             example_selector = sim_selector.from_examples(
                 [example],
                 OpenAIEmbeddings(),

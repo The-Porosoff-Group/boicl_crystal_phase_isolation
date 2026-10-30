@@ -3,9 +3,21 @@ from scipy.stats import norm
 from .llm_model import DiscreteDist, GaussDist
 
 
+# The discrete form, sum(max(value - best, 0) * p), counts only values that were
+# actually drawn. With k=5 samples it returns EXACTLY 0 whenever none of the five
+# happens to exceed the incumbent - no tail - so a candidate at 56 +/- 28 scores
+# zero while a confidently-wrong one scores a Gaussian tail. The two branches are
+# then not comparable. EI_DISCRETE_TAIL scores both with the same closed form,
+# applied to the discrete distribution's own mean and sd. Set it False for the
+# original plug-in estimator.
+EI_DISCRETE_TAIL = True
+
+
 def expected_improvement(dist, best):
     """Expected improvement for the given discrete distribution"""
     if isinstance(dist, DiscreteDist):
+        if EI_DISCRETE_TAIL:
+            return expected_improvement_g(dist.mean(), dist.std(), best)
         return expected_improvement_d(dist.probs, dist.values, best)
     elif isinstance(dist, GaussDist):
         return expected_improvement_g(dist.mean(), dist.std(), best)

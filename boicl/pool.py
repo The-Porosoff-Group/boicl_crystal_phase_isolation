@@ -493,10 +493,19 @@ class Pool:
         # ---------- FAISS search + MMR ---------------
         _, idxs = self.index.search(qvec, fetch_k + len(self._selected) + 1)
         cand = [
+            # faiss pads with -1 when k exceeds ntotal, and self._pool[-1] would
+            # silently alias the LAST pool item once per pad, so drop them first
             i for i in idxs[0]
-            if self._pool[i] not in self._selected and self._pool[i] != x
+            if i >= 0 and self._pool[i] not in self._selected and self._pool[i] != x
         ]
-        chosen = self._mmr(qvec, cand, k, lambda_mult=lambda_mult)
+        if lambda_mult >= 1.0:
+            # Pure cosine relevance. _mmr with lambda_mult = 1 reduces to exactly
+            # this (its diversity term is multiplied by 1 - lambda_mult = 0), but
+            # faiss has already returned cand ranked by similarity, so slicing is
+            # equivalent and avoids a 16-pass scan over the whole pool.
+            chosen = cand[:k]
+        else:
+            chosen = self._mmr(qvec, cand, k, lambda_mult=lambda_mult)
         return [self._pool[i] for i in chosen]
 
 
